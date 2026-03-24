@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Waitlist Conversion Pipeline</title>
+  <style>
+    /* ── Reset & base ─────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg-primary:   #ffffff;
+      --bg-secondary: #f5f5f7;
+      --bg-card:      #ffffff;
+      --border-light: #e4e4e7;
+      --border-mid:   #d1d1d6;
+      --text-primary: #111111;
+      --text-secondary: #444444;
+      --text-tertiary: #888888;
+      --shadow-sm: 0 1px 3px rgba(0,0,0,.07), 0 1px 2px rgba(0,0,0,.05);
+      --shadow-md: 0 4px 12px rgba(0,0,0,.08), 0 2px 4px rgba(0,0,0,.05);
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --transition: 0.18s ease;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg-primary:   #0f0f12;
+        --bg-secondary: #1a1a20;
+        --bg-card:      #18181f;
+        --border-light: #2a2a35;
+        --border-mid:   #3a3a48;
+        --text-primary: #f0f0f5;
+        --text-secondary: #b0b0c0;
+        --text-tertiary: #666680;
+        --shadow-sm: 0 1px 3px rgba(0,0,0,.3);
+        --shadow-md: 0 4px 12px rgba(0,0,0,.4);
+      }
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg-primary);
+      color: var(--text-primary);
+      padding: 2rem 1.5rem 3rem;
+      min-height: 100vh;
+    }
+
+    /* ── Header ───────────────────────────────────────────────── */
+    .pipeline-header {
+      margin-bottom: 2rem;
+    }
+    .pipeline-header h1 {
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+      margin-bottom: 4px;
+    }
+    .pipeline-header p {
+      font-size: 13px;
+      color: var(--text-tertiary);
+    }
+    .header-meta {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+    }
+    .meta-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: var(--bg-secondary);
+      border: 0.5px solid var(--border-light);
+      border-radius: 20px;
+      padding: 4px 10px;
+    }
+    .meta-chip .dot-sm {
+      width: 6px; height: 6px; border-radius: 50%;
+    }
+
+    /* ── Funnel bar ───────────────────────────────────────────── */
+    .funnel-bar {
+      display: flex;
+      align-items: center;
+      gap: 0;
+      margin-bottom: 1.25rem;
+      height: 6px;
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .funnel-segment {
+      height: 100%;
+      transition: opacity var(--transition);
+    }
+    .funnel-segment:hover { opacity: 0.75; }
+
+    /* ── Stage strip ──────────────────────────────────────────── */
+    .pipe-wrap { width: 100%; }
+
+    .stages {
+      display: flex;
+      align-items: stretch;
+      gap: 0;
+      margin-bottom: 1.5rem;
+    }
+
+    .stage { flex: 1; cursor: pointer; position: relative; }
+
+    .stage-inner {
+      border: 0.5px solid var(--border-light);
+      padding: 1rem 0.85rem 0.85rem;
+      height: 100%;
+      box-sizing: border-box;
+      transition: background var(--transition), border-color var(--transition), box-shadow var(--transition);
+      background: var(--bg-card);
+    }
+    .stage:first-child .stage-inner { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+    .stage:last-child  .stage-inner { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+
+    .stage-inner:hover {
+      background: var(--bg-secondary);
+      z-index: 1;
+    }
+    .stage.active .stage-inner {
+      background: var(--bg-secondary);
+      border-color: var(--border-mid);
+      box-shadow: var(--shadow-sm);
+      z-index: 2;
+    }
+
+    /* Active accent bar at top */
+    .stage.active .stage-inner::before {
+      content: '';
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      border-radius: 99px 99px 0 0;
+      background: var(--stage-color, #888);
+    }
+
+    .connector {
+      width: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .connector svg { width: 18px; height: 18px; }
+
+    .stage-num {
+      font-size: 10px;
+      color: var(--text-tertiary);
+      margin-bottom: 5px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .stage-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+      line-height: 1.3;
+    }
+    .stage-tag {
+      display: inline-block;
+      font-size: 10.5px;
+      padding: 2px 8px;
+      border-radius: 20px;
+      font-weight: 500;
+      margin-top: 2px;
+    }
+    .stage-conv {
+      display: block;
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-top: 7px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Tag palette – light */
+    .tag-purple { background: #EEEDFE; color: #3C3489; }
+    .tag-teal   { background: #E1F5EE; color: #085041; }
+    .tag-blue   { background: #E6F1FB; color: #0C447C; }
+    .tag-amber  { background: #FAEEDA; color: #633806; }
+    .tag-green  { background: #EAF3DE; color: #27500A; }
+    .tag-rose   { background: #FDEEF0; color: #7A1428; }
+
+    /* Tag palette – dark */
+    @media (prefers-color-scheme: dark) {
+      .tag-purple { background: #2e2a6a; color: #CECBF6; }
+      .tag-teal   { background: #063d32; color: #9FE1CB; }
+      .tag-blue   { background: #0a3460; color: #B5D4F4; }
+      .tag-amber  { background: #4d2c05; color: #FAC775; }
+      .tag-green  { background: #1e3f08; color: #C0DD97; }
+      .tag-rose   { background: #5c1020; color: #F9A8B8; }
+    }
+
+    /* ── Detail card ──────────────────────────────────────────── */
+    .detail-card {
+      border: 0.5px solid var(--border-light);
+      border-radius: var(--radius-md);
+      background: var(--bg-card);
+      padding: 1.5rem;
+      box-shadow: var(--shadow-sm);
+      animation: fadeSlide 0.2s ease;
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(6px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .detail-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.25rem;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .detail-title-group { display: flex; align-items: center; gap: 10px; }
+    .detail-stage-badge {
+      width: 32px; height: 32px;
+      border-radius: 8px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 700; color: #fff;
+      flex-shrink: 0;
+    }
+    .detail-title {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .detail-subtitle {
+      font-size: 12px;
+      color: var(--text-tertiary);
+      margin-top: 1px;
+    }
+
+    /* KPI row — top of card */
+    .kpi-row {
+      display: flex;
+      gap: 0;
+      margin-bottom: 1.25rem;
+      border: 0.5px solid var(--border-light);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+    }
+    .kpi {
+      flex: 1;
+      padding: 0.75rem 1rem;
+      border-right: 0.5px solid var(--border-light);
+    }
+    .kpi:last-child { border-right: none; }
+    .kpi-label {
+      font-size: 10.5px;
+      color: var(--text-tertiary);
+      margin-bottom: 4px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      font-weight: 500;
+    }
+    .kpi-value {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-tertiary);
+      margin-top: 2px;
+    }
+
+    /* Body grid */
+    .detail-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1.25rem;
+    }
+    @media (max-width: 600px) {
+      .detail-grid { grid-template-columns: 1fr; }
+      .kpi-row { flex-wrap: wrap; }
+      .kpi { border-right: none; border-bottom: 0.5px solid var(--border-light); }
+      .kpi:last-child { border-bottom: none; }
+      .stages { flex-direction: column; }
+      .stage:first-child .stage-inner { border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+      .stage:last-child  .stage-inner { border-radius: 0 0 var(--radius-sm) var(--radius-sm); }
+      .connector { width: 100%; height: 20px; }
+    }
+
+    .detail-section {
+      background: var(--bg-secondary);
+      border-radius: var(--radius-sm);
+      padding: 0.85rem 1rem;
+    }
+    .detail-section-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--text-tertiary);
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      margin-bottom: 8px;
+    }
+    .detail-items { display: flex; flex-direction: column; gap: 6px; }
+    .detail-item {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: flex-start;
+      gap: 7px;
+      line-height: 1.5;
+    }
+    .dot {
+      width: 5px; height: 5px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      margin-top: 6px;
+    }
+
+    /* ── Nav dots ─────────────────────────────────────────────── */
+    .nav-dots {
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 1.25rem;
+    }
+    .nav-dot {
+      width: 6px; height: 6px;
+      border-radius: 50%;
+      background: var(--border-mid);
+      cursor: pointer;
+      transition: background var(--transition), transform var(--transition);
+    }
+    .nav-dot.active {
+      transform: scale(1.4);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <div class="pipeline-header">
+    <h1>Waitlist Conversion Pipeline</h1>
+    <p>End-to-end lifecycle from lead capture to realized revenue</p>
+    <div class="header-meta">
+      <div class="meta-chip"><span class="dot-sm" style="background:#7F77DD"></span>6 stages</div>
+      <div class="meta-chip"><span class="dot-sm" style="background:#1D9E75"></span>Avg. 21-day cycle</div>
+      <div class="meta-chip"><span class="dot-sm" style="background:#E24B4A"></span>~38% total drop-off</div>
+    </div>
+  </div>
+
+  <!-- Funnel bar -->
+  <div class="funnel-bar" id="funnelBar"></div>
+
+  <!-- Pipeline -->
+  <div class="pipe-wrap">
+    <div class="stages" id="stages"></div>
+    <div id="detail"></div>
+    <div class="nav-dots" id="navDots"></div>
+  </div>
+
+<script>
+const stages = [
+  {
+    num: "01",
+    title: "Waitlist",
+    tag: { label: "Lead capture", cls: "tag-purple" },
+    color: "#7F77DD",
+    funnelPct: 100,
+    convLabel: "100% — entry point",
+    kpis: [
+      { label: "Avg. wait time",  value: "14 days",  sub: "median" },
+      { label: "List size",       value: "Varies",   sub: "by property" },
+      { label: "Drop-off rate",   value: "~22%",     sub: "go cold" },
+    ],
+    actions: [
+      "Capture lead info & preferences",
+      "Send confirmation + position email",
+      "Score leads by urgency & fit",
+      "Segment by unit type & move-in date",
+      "Automate position-update notifications",
+    ],
+    triggers: [
+      "Unit becomes available",
+      "Priority score threshold met",
+      "Wait time exceeds SLA",
+      "Applicant requests status update",
+    ],
+    risks: [
+      "Lead goes cold during long wait",
+      "Competitor offer accepted",
+      "Contact info becomes stale",
+    ],
+  },
+  {
+    num: "02",
+    title: "Reservation",
+    tag: { label: "Commitment", cls: "tag-teal" },
+    color: "#1D9E75",
+    funnelPct: 78,
+    convLabel: "~78% from waitlist",
+    kpis: [
+      { label: "Deposit collected", value: "$500–$1k",  sub: "refundable hold" },
+      { label: "Hold period",       value: "3–7 days",  sub: "standard window" },
+      { label: "Conversion rate",   value: "~68%",      sub: "to active lease" },
+    ],
+    actions: [
+      "Collect refundable holding deposit",
+      "Issue reservation agreement",
+      "Begin credit & background check",
+      "Schedule unit walkthrough",
+      "Send pre-move-in checklist",
+    ],
+    triggers: [
+      "Deposit received & cleared",
+      "Background check approved",
+      "Reservation window expires",
+    ],
+    risks: [
+      "Applicant backs out (deposit returned)",
+      "Failed background check",
+      "Unit condition issues discovered",
+    ],
+  },
+  {
+    num: "03",
+    title: "Active rental",
+    tag: { label: "Occupancy", cls: "tag-blue" },
+    color: "#378ADD",
+    funnelPct: 62,
+    convLabel: "~62% reach occupancy",
+    kpis: [
+      { label: "Lease term",       value: "6–12 mo",            sub: "typical" },
+      { label: "Move-in costs",    value: "1st + last + dep.",  sub: "collected upfront" },
+      { label: "Occupancy target", value: "95%+",               sub: "portfolio goal" },
+    ],
+    actions: [
+      "Execute lease agreement",
+      "Collect move-in funds",
+      "Complete move-in inspection",
+      "Activate utility & portal access",
+      "Introduce resident onboarding flow",
+    ],
+    triggers: [
+      "Lease signed by all parties",
+      "Move-in funds cleared",
+      "Keys handed over",
+    ],
+    risks: [
+      "Move-in day no-show",
+      "Lease signing delays",
+      "Funds not cleared before occupancy",
+    ],
+  },
+  {
+    num: "04",
+    title: "Accounts receivable",
+    tag: { label: "Billing cycle", cls: "tag-amber" },
+    color: "#BA7517",
+    funnelPct: 62,
+    convLabel: "Ongoing — all active leases",
+    kpis: [
+      { label: "Due date",       value: "1st of mo.",  sub: "standard" },
+      { label: "Grace period",   value: "3–5 days",    sub: "before late fee" },
+      { label: "Late fee",       value: "5–10%",       sub: "of monthly rent" },
+    ],
+    actions: [
+      "Generate monthly rent invoice",
+      "Apply autopay or manual payment",
+      "Post late notices after grace period",
+      "Track open balances & aging",
+      "Escalate 60+ day balances to collections",
+    ],
+    triggers: [
+      "Monthly billing cycle",
+      "Partial payment received",
+      "Balance 30/60/90 days past due",
+      "Lease renewal window opens",
+    ],
+    risks: [
+      "Payment returned (NSF)",
+      "Chronic late payer",
+      "Dispute over charges or damages",
+    ],
+  },
+  {
+    num: "05",
+    title: "Cash",
+    tag: { label: "Realized revenue", cls: "tag-green" },
+    color: "#639922",
+    funnelPct: 60,
+    convLabel: "~97% collection rate",
+    kpis: [
+      { label: "Settlement time",    value: "1–3 days",  sub: "ACH / check" },
+      { label: "Target collection",  value: "98%+",      sub: "monthly goal" },
+      { label: "Reconcile cycle",    value: "Daily",     sub: "auto-reconcile" },
+    ],
+    actions: [
+      "Reconcile payments to ledger",
+      "Deposit to operating account",
+      "Report net rental income",
+      "Release security deposit at move-out",
+      "Flag discrepancies for review",
+    ],
+    triggers: [
+      "ACH / check clears",
+      "End-of-month close",
+      "Tenant move-out completed",
+    ],
+    risks: [
+      "Wire fraud / payment misdirection",
+      "Reconciliation errors",
+      "Security deposit disputes at move-out",
+    ],
+  },
+  {
+    num: "06",
+    title: "Renewal / Re-lease",
+    tag: { label: "Retention", cls: "tag-rose" },
+    color: "#C0394E",
+    funnelPct: 55,
+    convLabel: "~55% renew; 45% re-list",
+    kpis: [
+      { label: "Renewal window",  value: "60–90 days",  sub: "before lease end" },
+      { label: "Renewal rate",    value: "~55%",        sub: "industry avg." },
+      { label: "Re-list time",    value: "7–14 days",   sub: "to new occupancy" },
+    ],
+    actions: [
+      "Send renewal offer 90 days prior",
+      "Negotiate rent adjustment if needed",
+      "Execute lease extension or new lease",
+      "If vacating: schedule move-out inspection",
+      "Re-list unit and restart waitlist flow",
+    ],
+    triggers: [
+      "Lease expiry approaching (90/60/30 days)",
+      "Tenant submits notice to vacate",
+      "Renewal signed or declined",
+    ],
+    risks: [
+      "Tenant vacates without notice",
+      "Market rent below renewal ask",
+      "Extended vacancy between tenancies",
+    ],
+  },
+];
+
+let active = 0;
+
+/* ── Funnel bar ─────────────────────────────────────────── */
+function renderFunnel() {
+  const bar = document.getElementById('funnelBar');
+  bar.innerHTML = '';
+  stages.forEach((s, i) => {
+    const seg = document.createElement('div');
+    seg.className = 'funnel-segment';
+    seg.style.flex = s.funnelPct;
+    seg.style.background = s.color;
+    seg.style.opacity = i === active ? '1' : '0.35';
+    seg.title = `${s.title}: ${s.convLabel}`;
+    seg.onclick = () => { active = i; render(); };
+    bar.appendChild(seg);
+  });
+}
+
+/* ── Stage strip ────────────────────────────────────────── */
+function renderStages() {
+  const wrap = document.getElementById('stages');
+  wrap.innerHTML = '';
+  stages.forEach((s, i) => {
+    if (i > 0) {
+      const conn = document.createElement('div');
+      conn.className = 'connector';
+      conn.innerHTML = `<svg viewBox="0 0 20 20" fill="none">
+        <path d="M4 10h12M12 6l4 4-4 4" stroke="var(--border-mid)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
+      wrap.appendChild(conn);
+    }
+    const el = document.createElement('div');
+    el.className = 'stage' + (i === active ? ' active' : '');
+    el.style.setProperty('--stage-color', s.color);
+    el.innerHTML = `<div class="stage-inner">
+      <div class="stage-num">${s.num}</div>
+      <div class="stage-title">${s.title}</div>
+      <span class="stage-tag ${s.tag.cls}">${s.tag.label}</span>
+      <span class="stage-conv">${s.convLabel}</span>
+    </div>`;
+    el.onclick = () => { active = i; render(); };
+    wrap.appendChild(el);
+  });
+}
+
+/* ── Detail card ────────────────────────────────────────── */
+function renderDetail() {
+  const s = stages[active];
+  document.getElementById('detail').innerHTML = `
+    <div class="detail-card">
+      <div class="detail-header">
+        <div class="detail-title-group">
+          <div class="detail-stage-badge" style="background:${s.color}">${s.num}</div>
+          <div>
+            <div class="detail-title">${s.title}</div>
+            <div class="detail-subtitle">${s.tag.label} · ${s.convLabel}</div>
+          </div>
+        </div>
+        <span class="stage-tag ${s.tag.cls}">${s.tag.label}</span>
+      </div>
+
+      <div class="kpi-row">
+        ${s.kpis.map(k => `
+          <div class="kpi">
+            <div class="kpi-label">${k.label}</div>
+            <div class="kpi-value">${k.value}</div>
+            <div class="kpi-sub">${k.sub}</div>
+          </div>`).join('')}
+      </div>
+
+      <div class="detail-grid">
+        <div class="detail-section">
+          <div class="detail-section-label">Key actions</div>
+          <div class="detail-items">
+            ${s.actions.map(a => `
+              <div class="detail-item">
+                <span class="dot" style="background:${s.color}"></span>${a}
+              </div>`).join('')}
+          </div>
+        </div>
+        <div>
+          <div class="detail-section" style="margin-bottom:0.75rem">
+            <div class="detail-section-label">Stage triggers</div>
+            <div class="detail-items">
+              ${s.triggers.map(t => `
+                <div class="detail-item">
+                  <span class="dot" style="background:var(--border-mid)"></span>${t}
+                </div>`).join('')}
+            </div>
+          </div>
+          <div class="detail-section">
+            <div class="detail-section-label">Watch-outs</div>
+            <div class="detail-items">
+              ${s.risks.map(r => `
+                <div class="detail-item">
+                  <span class="dot" style="background:#E24B4A"></span>${r}
+                </div>`).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ── Nav dots ───────────────────────────────────────────── */
+function renderNavDots() {
+  const wrap = document.getElementById('navDots');
+  wrap.innerHTML = '';
+  stages.forEach((s, i) => {
+    const d = document.createElement('div');
+    d.className = 'nav-dot' + (i === active ? ' active' : '');
+    d.style.background = i === active ? s.color : '';
+    d.title = s.title;
+    d.onclick = () => { active = i; render(); };
+    wrap.appendChild(d);
+  });
+}
+
+/* ── Keyboard nav ───────────────────────────────────────── */
+document.addEventListener('keydown', e => {
+  if (e.key === 'ArrowRight' && active < stages.length - 1) { active++; render(); }
+  if (e.key === 'ArrowLeft'  && active > 0)                  { active--; render(); }
+});
+
+function render() {
+  renderFunnel();
+  renderStages();
+  renderDetail();
+  renderNavDots();
+}
+
+render();
+</script>
+</body>
+</html>
